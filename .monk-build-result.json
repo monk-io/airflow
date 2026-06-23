@@ -1,0 +1,10 @@
+{
+  "outcome": "needs_help",
+  "templateType": "both",
+  "deployVerified": false,
+  "endpoint": "",
+  "httpStatus": 0,
+  "question": "Please approve the Monk dashboard stop/delete cleanup for apache-airflow/stack-local, then rerun verification so the partial deployment can be purged and the corrected templates can be deployed from a clean state.",
+  "blockingReason": "",
+  "summary": "Generated MANIFEST, airflow-component.yml, airflow-example.yml, and airflow-stack.yml. Monk analyze succeeded and recognized the MANIFEST. Local deployment of apache-airflow/stack-local was started, but monk.project.deploy timed out after 300 seconds and left a partial local deployment. Workload status showed apache-airflow/example-postgres failed before Airflow could be externally checked. Cleanup attempts for apache-airflow/stack-local using monk.workload.delete with volume removal timed out twice waiting for Monk dashboard approval, and monk.workload.stop also timed out waiting for approval, so final cleanup could not be completed by the agent."
+}

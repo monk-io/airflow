@@ -1,0 +1,3 @@
+REPO apache-airflow
+LOAD airflow-component.yml airflow-example.yml airflow-stack.yml
+ENTRY apache-airflow/stack-local
