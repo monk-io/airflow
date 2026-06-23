@@ -1,0 +1,258 @@
+---
+namespace: apache-airflow
+
+stack:
+  defines: process-group
+  metadata:
+    name: Apache Airflow production stack
+    description: |
+      Production-oriented Airflow stack with API server, scheduler, Dag processor, triggerer, Celery worker,
+      PostgreSQL metadata database, and Redis broker. Sensitive values are read from Monk secrets when this
+      stack is inherited or deployed to a real environment.
+    tags: airflow, production, stack, postgres, redis, celery
+  runnable-list:
+    - apache-airflow/stack-postgres
+    - apache-airflow/stack-redis
+    - apache-airflow/stack-api-server
+    - apache-airflow/stack-scheduler
+    - apache-airflow/stack-dag-processor
+    - apache-airflow/stack-triggerer
+    - apache-airflow/stack-worker
+
+stack-local:
+  defines: process-group
+  metadata:
+    name: Apache Airflow local stack
+    description: Local-only standalone stack flavor for automated verification. It publishes only the Airflow API server on localhost.
+    tags: airflow, local, stack, postgres, redis, celery
+  runnable-list:
+    - apache-airflow/example-postgres
+    - apache-airflow/example-redis
+    - apache-airflow/example-api-server
+    - apache-airflow/example-scheduler
+    - apache-airflow/example-dag-processor
+    - apache-airflow/example-triggerer
+    - apache-airflow/example-worker
+
+stack-postgres:
+  defines: runnable
+  inherits: postgresql/db
+  metadata:
+    name: Apache Airflow stack PostgreSQL
+    description: PostgreSQL metadata database for the production-oriented Airflow stack.
+    tags: airflow, postgres, production
+  variables:
+    db_user:
+      env: POSTGRES_USER
+      type: string
+      value: airflow
+      description: PostgreSQL user for the Airflow metadata database.
+    db_pass:
+      env: POSTGRES_PASSWORD
+      type: string
+      value: <- secret("airflow-db-password")
+      description: Sensitive PostgreSQL password; set it when inheriting or deploying the production stack.
+    db_name:
+      env: POSTGRES_DB
+      type: string
+      value: airflow
+      description: PostgreSQL database name for the Airflow metadata database.
+  services:
+    postgres:
+      description: Internal PostgreSQL service used as the Airflow metadata database.
+      container: postgres
+      port: 5432
+      protocol: tcp
+
+stack-redis:
+  defines: runnable
+  inherits: redis/redis
+  metadata:
+    name: Apache Airflow stack Redis
+    description: Redis broker for the production-oriented Airflow CeleryExecutor stack.
+    tags: airflow, redis, production
+  services:
+    redis-svc:
+      description: Internal Redis service used as the Celery message broker.
+      container: redis
+      port: 6379
+      protocol: tcp
+
+stack-api-server:
+  defines: runnable
+  inherits: apache-airflow/api-server
+  metadata:
+    name: Apache Airflow stack API server
+    description: Production-oriented Airflow API server and authenticated web UI.
+    tags: airflow, api-server, production
+  connections:
+    database:
+      runnable: apache-airflow/stack-postgres
+      service: postgres
+    redis:
+      runnable: apache-airflow/stack-redis
+      service: redis-svc
+  depends:
+    wait-for:
+      runnables:
+        - apache-airflow/stack-postgres
+        - apache-airflow/stack-redis
+  variables:
+    airflow_database_sql_alchemy_conn:
+      env: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+      type: string
+      value: <- "postgresql+psycopg2://airflow:" secret("airflow-db-password") "@" connection-hostname("database") "/airflow" concat-all
+      description: Sensitive SQLAlchemy connection URI built from the PostgreSQL Monk connection and secret password.
+    airflow_celery_result_backend:
+      env: AIRFLOW__CELERY__RESULT_BACKEND
+      type: string
+      value: <- "db+postgresql://airflow:" secret("airflow-db-password") "@" connection-hostname("database") "/airflow" concat-all
+      description: Sensitive Celery result backend URI built from the PostgreSQL Monk connection and secret password.
+    airflow_celery_broker_url:
+      env: AIRFLOW__CELERY__BROKER_URL
+      type: string
+      value: <- "redis://:@" connection-hostname("redis") ":6379/0" concat-all
+      description: Celery broker URL built from the Redis Monk connection.
+    airflow_db_migrate:
+      env: _AIRFLOW_DB_MIGRATE
+      type: string
+      value: "true"
+      description: Runs Airflow database migrations on API server startup.
+
+stack-scheduler:
+  defines: runnable
+  inherits: apache-airflow/scheduler
+  metadata:
+    name: Apache Airflow stack scheduler
+    description: Production-oriented Airflow scheduler connected to the stack API server, PostgreSQL, and Redis.
+    tags: airflow, scheduler, production
+  connections:
+    database:
+      runnable: apache-airflow/stack-postgres
+      service: postgres
+    redis:
+      runnable: apache-airflow/stack-redis
+      service: redis-svc
+    api:
+      runnable: apache-airflow/stack-api-server
+      service: api
+  depends:
+    wait-for:
+      runnables:
+        - apache-airflow/stack-api-server
+  variables:
+    airflow_database_sql_alchemy_conn:
+      env: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+      type: string
+      value: <- "postgresql+psycopg2://airflow:" secret("airflow-db-password") "@" connection-hostname("database") "/airflow" concat-all
+      description: Sensitive SQLAlchemy connection URI built from the PostgreSQL Monk connection and secret password.
+    airflow_celery_result_backend:
+      env: AIRFLOW__CELERY__RESULT_BACKEND
+      type: string
+      value: <- "db+postgresql://airflow:" secret("airflow-db-password") "@" connection-hostname("database") "/airflow" concat-all
+      description: Sensitive Celery result backend URI built from the PostgreSQL Monk connection and secret password.
+    airflow_celery_broker_url:
+      env: AIRFLOW__CELERY__BROKER_URL
+      type: string
+      value: <- "redis://:@" connection-hostname("redis") ":6379/0" concat-all
+      description: Celery broker URL built from the Redis Monk connection.
+    airflow_execution_api_server_url:
+      env: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+      type: string
+      value: <- "http://" connection-hostname("api") ":8080/execution/" concat-all
+      description: Internal Execution API URL built from the API server Monk connection.
+
+stack-dag-processor:
+  defines: runnable
+  inherits: apache-airflow/stack-scheduler
+  metadata:
+    name: Apache Airflow stack Dag processor
+    description: Production-oriented Airflow Dag processor connected to the stack metadata database.
+    tags: airflow, dag-processor, production
+  containers:
+    dag-processor:
+      image: apache/airflow
+      image-tag: <- $airflow_image_tag
+      user: 50000:0
+      bash: airflow dag-processor
+      paths:
+        - <- `${monk-volume-path}/airflow/dags:/opt/airflow/dags`
+        - <- `${monk-volume-path}/airflow/logs:/opt/airflow/logs`
+        - <- `${monk-volume-path}/airflow/plugins:/opt/airflow/plugins`
+      check:
+        readiness:
+          code:
+            - airflow
+            - jobs
+            - check
+            - --job-type
+            - DagProcessorJob
+            - --hostname
+            - $${HOSTNAME}
+          period: 10
+          initialDelay: 90
+          interval: 10
+
+stack-triggerer:
+  defines: runnable
+  inherits: apache-airflow/stack-scheduler
+  metadata:
+    name: Apache Airflow stack triggerer
+    description: Production-oriented Airflow triggerer connected to the stack metadata database.
+    tags: airflow, triggerer, production
+  containers:
+    triggerer:
+      image: apache/airflow
+      image-tag: <- $airflow_image_tag
+      user: 50000:0
+      bash: airflow triggerer
+      paths:
+        - <- `${monk-volume-path}/airflow/dags:/opt/airflow/dags`
+        - <- `${monk-volume-path}/airflow/logs:/opt/airflow/logs`
+        - <- `${monk-volume-path}/airflow/plugins:/opt/airflow/plugins`
+      check:
+        readiness:
+          code:
+            - airflow
+            - jobs
+            - check
+            - --job-type
+            - TriggererJob
+            - --hostname
+            - $${HOSTNAME}
+          period: 10
+          initialDelay: 90
+          interval: 10
+
+stack-worker:
+  defines: runnable
+  inherits: apache-airflow/stack-scheduler
+  metadata:
+    name: Apache Airflow stack Celery worker
+    description: Production-oriented Airflow Celery worker connected to the stack Redis broker.
+    tags: airflow, celery, worker, production
+  variables:
+    dumb_init_setsid:
+      env: DUMB_INIT_SETSID
+      type: string
+      value: "0"
+      description: Lets Celery workers handle warm shutdown signals correctly.
+  containers:
+    worker:
+      image: apache/airflow
+      image-tag: <- $airflow_image_tag
+      user: 50000:0
+      bash: airflow celery worker
+      paths:
+        - <- `${monk-volume-path}/airflow/dags:/opt/airflow/dags`
+        - <- `${monk-volume-path}/airflow/logs:/opt/airflow/logs`
+        - <- `${monk-volume-path}/airflow/plugins:/opt/airflow/plugins`
+      check:
+        readiness:
+          code:
+            - bash
+            - -c
+            - celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}" || celery --app airflow.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"
+          period: 10
+          initialDelay: 120
+          interval: 10

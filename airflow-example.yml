@@ -1,0 +1,277 @@
+---
+namespace: apache-airflow
+
+example-postgres:
+  defines: runnable
+  inherits: postgresql/db
+  metadata:
+    name: Apache Airflow example PostgreSQL
+    description: Local example metadata database for composing the Airflow component with the catalog postgresql/db package.
+    tags: airflow, postgres, example, local
+  variables:
+    db_user:
+      env: POSTGRES_USER
+      type: string
+      value: airflow
+      description: PostgreSQL user for the local example.
+    db_pass:
+      env: POSTGRES_PASSWORD
+      type: string
+      value: airflow-local-postgres
+      description: Local-only PostgreSQL password for automated verification; use secret("airflow-db-password") when inheriting for production.
+    db_name:
+      env: POSTGRES_DB
+      type: string
+      value: airflow
+      description: PostgreSQL database name for the local example.
+  services:
+    postgres:
+      description: Internal PostgreSQL service used as the Airflow metadata database.
+      container: postgres
+      port: 5432
+      protocol: tcp
+
+example-redis:
+  defines: runnable
+  inherits: redis/redis
+  metadata:
+    name: Apache Airflow example Redis
+    description: Local example Redis broker for composing the Airflow component with the catalog redis/redis package.
+    tags: airflow, redis, example, local
+  services:
+    redis-svc:
+      description: Internal Redis service used as the Celery message broker.
+      container: redis
+      port: 6379
+      protocol: tcp
+
+example-api-server:
+  defines: runnable
+  inherits: apache-airflow/api-server
+  metadata:
+    name: Apache Airflow example API server
+    description: Local example Airflow API server with a published localhost port for verification.
+    tags: airflow, api-server, example, local
+  connections:
+    database:
+      runnable: apache-airflow/example-postgres
+      service: postgres
+    redis:
+      runnable: apache-airflow/example-redis
+      service: redis-svc
+  depends:
+    wait-for:
+      runnables:
+        - apache-airflow/example-postgres
+        - apache-airflow/example-redis
+  variables:
+    airflow_database_sql_alchemy_conn:
+      env: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+      type: string
+      value: <- "postgresql+psycopg2://airflow:airflow-local-postgres@" connection-hostname("database") "/airflow" concat-all
+      description: Local-only SQLAlchemy connection URI built from the PostgreSQL Monk connection.
+    airflow_celery_result_backend:
+      env: AIRFLOW__CELERY__RESULT_BACKEND
+      type: string
+      value: <- "db+postgresql://airflow:airflow-local-postgres@" connection-hostname("database") "/airflow" concat-all
+      description: Local-only Celery result backend URI built from the PostgreSQL Monk connection.
+    airflow_celery_broker_url:
+      env: AIRFLOW__CELERY__BROKER_URL
+      type: string
+      value: <- "redis://:@" connection-hostname("redis") ":6379/0" concat-all
+      description: Local-only Celery broker URL built from the Redis Monk connection.
+    airflow_fernet_key:
+      env: AIRFLOW__CORE__FERNET_KEY
+      type: string
+      value: ""
+      description: Empty local-only Fernet key for automated verification; use secret("airflow-fernet-key") when inheriting.
+    airflow_jwt_secret:
+      env: AIRFLOW__API_AUTH__JWT_SECRET
+      type: string
+      value: airflow-local-jwt-secret
+      description: Local-only JWT secret for automated verification; use secret("airflow-jwt-secret") when inheriting.
+    airflow_admin_username:
+      env: _AIRFLOW_WWW_USER_USERNAME
+      type: string
+      value: airflow
+      description: Local-only administrator username for automated verification; use secret("airflow-admin-username") when inheriting.
+    airflow_admin_password:
+      env: _AIRFLOW_WWW_USER_PASSWORD
+      type: string
+      value: airflow-local-admin
+      description: Local-only administrator password for automated verification; use secret("airflow-admin-password") when inheriting.
+    airflow_db_migrate:
+      env: _AIRFLOW_DB_MIGRATE
+      type: string
+      value: "true"
+      description: Runs Airflow database migrations on local API server startup.
+  services:
+    api:
+      description: Locally published Airflow API server HTTP service for verification.
+      container: api-server
+      port: 8080
+      protocol: tcp
+      host-port: 18080
+
+example-scheduler:
+  defines: runnable
+  inherits: apache-airflow/scheduler
+  metadata:
+    name: Apache Airflow example scheduler
+    description: Local example Airflow scheduler connected to the example API server, PostgreSQL, and Redis.
+    tags: airflow, scheduler, example, local
+  connections:
+    database:
+      runnable: apache-airflow/example-postgres
+      service: postgres
+    redis:
+      runnable: apache-airflow/example-redis
+      service: redis-svc
+    api:
+      runnable: apache-airflow/example-api-server
+      service: api
+  depends:
+    wait-for:
+      runnables:
+        - apache-airflow/example-api-server
+  variables:
+    airflow_database_sql_alchemy_conn:
+      env: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+      type: string
+      value: <- "postgresql+psycopg2://airflow:airflow-local-postgres@" connection-hostname("database") "/airflow" concat-all
+      description: Local-only SQLAlchemy connection URI built from the PostgreSQL Monk connection.
+    airflow_celery_result_backend:
+      env: AIRFLOW__CELERY__RESULT_BACKEND
+      type: string
+      value: <- "db+postgresql://airflow:airflow-local-postgres@" connection-hostname("database") "/airflow" concat-all
+      description: Local-only Celery result backend URI built from the PostgreSQL Monk connection.
+    airflow_celery_broker_url:
+      env: AIRFLOW__CELERY__BROKER_URL
+      type: string
+      value: <- "redis://:@" connection-hostname("redis") ":6379/0" concat-all
+      description: Local-only Celery broker URL built from the Redis Monk connection.
+    airflow_execution_api_server_url:
+      env: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+      type: string
+      value: <- "http://" connection-hostname("api") ":8080/execution/" concat-all
+      description: Internal Execution API URL built from the API server Monk connection.
+    airflow_fernet_key:
+      env: AIRFLOW__CORE__FERNET_KEY
+      type: string
+      value: ""
+      description: Empty local-only Fernet key for automated verification; use secret("airflow-fernet-key") when inheriting.
+    airflow_jwt_secret:
+      env: AIRFLOW__API_AUTH__JWT_SECRET
+      type: string
+      value: airflow-local-jwt-secret
+      description: Local-only JWT secret for automated verification; use secret("airflow-jwt-secret") when inheriting.
+
+example-dag-processor:
+  defines: runnable
+  inherits: apache-airflow/example-scheduler
+  metadata:
+    name: Apache Airflow example Dag processor
+    description: Local example Airflow Dag processor connected to the example metadata database.
+    tags: airflow, dag-processor, example, local
+  containers:
+    dag-processor:
+      image: apache/airflow
+      image-tag: <- $airflow_image_tag
+      user: 50000:0
+      bash: airflow dag-processor
+      paths:
+        - <- `${monk-volume-path}/airflow/dags:/opt/airflow/dags`
+        - <- `${monk-volume-path}/airflow/logs:/opt/airflow/logs`
+        - <- `${monk-volume-path}/airflow/plugins:/opt/airflow/plugins`
+      check:
+        readiness:
+          code:
+            - airflow
+            - jobs
+            - check
+            - --job-type
+            - DagProcessorJob
+            - --hostname
+            - $${HOSTNAME}
+          period: 10
+          initialDelay: 90
+          interval: 10
+
+example-triggerer:
+  defines: runnable
+  inherits: apache-airflow/example-scheduler
+  metadata:
+    name: Apache Airflow example triggerer
+    description: Local example Airflow triggerer connected to the example metadata database.
+    tags: airflow, triggerer, example, local
+  containers:
+    triggerer:
+      image: apache/airflow
+      image-tag: <- $airflow_image_tag
+      user: 50000:0
+      bash: airflow triggerer
+      paths:
+        - <- `${monk-volume-path}/airflow/dags:/opt/airflow/dags`
+        - <- `${monk-volume-path}/airflow/logs:/opt/airflow/logs`
+        - <- `${monk-volume-path}/airflow/plugins:/opt/airflow/plugins`
+      check:
+        readiness:
+          code:
+            - airflow
+            - jobs
+            - check
+            - --job-type
+            - TriggererJob
+            - --hostname
+            - $${HOSTNAME}
+          period: 10
+          initialDelay: 90
+          interval: 10
+
+example-worker:
+  defines: runnable
+  inherits: apache-airflow/example-scheduler
+  metadata:
+    name: Apache Airflow example Celery worker
+    description: Local example Airflow Celery worker connected to the example Redis broker.
+    tags: airflow, celery, worker, example, local
+  variables:
+    dumb_init_setsid:
+      env: DUMB_INIT_SETSID
+      type: string
+      value: "0"
+      description: Lets Celery workers handle warm shutdown signals correctly.
+  containers:
+    worker:
+      image: apache/airflow
+      image-tag: <- $airflow_image_tag
+      user: 50000:0
+      bash: airflow celery worker
+      paths:
+        - <- `${monk-volume-path}/airflow/dags:/opt/airflow/dags`
+        - <- `${monk-volume-path}/airflow/logs:/opt/airflow/logs`
+        - <- `${monk-volume-path}/airflow/plugins:/opt/airflow/plugins`
+      check:
+        readiness:
+          code:
+            - bash
+            - -c
+            - celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}" || celery --app airflow.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"
+          period: 10
+          initialDelay: 120
+          interval: 10
+
+example-local:
+  defines: process-group
+  metadata:
+    name: Apache Airflow component example
+    description: Local component example that composes the Airflow roles with catalog PostgreSQL and Redis packages.
+    tags: airflow, example, local, postgres, redis
+  runnable-list:
+    - apache-airflow/example-postgres
+    - apache-airflow/example-redis
+    - apache-airflow/example-api-server
+    - apache-airflow/example-scheduler
+    - apache-airflow/example-dag-processor
+    - apache-airflow/example-triggerer
+    - apache-airflow/example-worker
